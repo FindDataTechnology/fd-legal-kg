@@ -264,10 +264,24 @@ def guide_case_row_to_episode(row: Any) -> Episode:
     )
 
 
+def _status_class(status: Any) -> str:
+    """法规生命周期状态 -> valid/invalid/unknown。未知状态不得当作有效。"""
+    s = str(status or '').strip()
+    if s in ('有效', '现行有效'):
+        return 'valid'
+    if '失效' in s or '废止' in s:
+        return 'invalid'
+    return 'unknown'
+
+
 def statute_row_to_episodes(row: Any, cap: int) -> list[Episode]:
     """laws 行（单部法规全文）-> 条级 Episode 列表（带 char span 与版本口径）。"""
     stable_id, doc_title, publish, expiry, status, content = row
+    status_class = _status_class(status)
+    if status_class == 'invalid':
+        return []  # 已废止/失效法规不进入现行图
     publish_dt = _as_utc(publish)
+    expiry_dt = _as_utc(expiry)
     episodes: list[Episode] = []
     for label, start, end, text in split_articles(content or '')[:cap]:
         episodes.append(Episode(
@@ -279,9 +293,11 @@ def statute_row_to_episodes(row: Any, cap: int) -> list[Episode]:
                 'stable_id': f'laws:{stable_id}',
                 'as_of': publish_dt or datetime.now(timezone.utc),
                 'doc_title': doc_title,
+                'status': status_class,
                 'span': {'char_start': start, 'char_end': end, 'unit': 'laws.content'},
             },
             valid_at=publish_dt,
+            invalid_at=expiry_dt,
         ))
     return episodes
 

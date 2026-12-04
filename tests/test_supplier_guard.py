@@ -98,6 +98,29 @@ def test_statute_row_respects_cap():
     assert len(eps) == 2
 
 
+def test_statute_row_drops_invalid_status():
+    """status 标失效/废止的法规不得作为现行条文入图。"""
+    text = '第一条 为了惩罚犯罪，根据宪法，制定本法。'
+    assert statute_row_to_episodes((1, '某法', '2019-01-01', None, '失效', text), cap=5) == []
+    assert statute_row_to_episodes((1, '某法', '2019-01-01', None, '废止', text), cap=5) == []
+
+
+def test_statute_row_sets_invalid_at_from_expiry():
+    text = '第一条 为了惩罚犯罪，根据宪法，制定本法。'
+    eps = statute_row_to_episodes(
+        (1, '某法', '2019-01-01', '2020-12-31', '有效', text), cap=5)
+    assert len(eps) == 1
+    assert eps[0].invalid_at is not None and eps[0].invalid_at.year == 2020
+
+
+def test_statute_row_marks_unknown_status():
+    text = '第一条 为了惩罚犯罪，根据宪法，制定本法。'
+    eps = statute_row_to_episodes((1, '某法', '2019-01-01', None, None, text), cap=5)
+    assert eps[0].provenance['status'] == 'unknown'
+    eps_ok = statute_row_to_episodes((1, '某法', '2019-01-01', None, '有效', text), cap=5)
+    assert eps_ok[0].provenance['status'] == 'valid'
+
+
 def test_amendment_row_to_episode():
     ep = amendment_row_to_episode((69878, '中华人民共和国刑法修正案', '1999-12-25', '正文' * 40))
     assert ep.kind == 'statute_amendment'
