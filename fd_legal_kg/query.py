@@ -59,11 +59,17 @@ def _parse_dt(value: Any) -> datetime | None:
         return None
 
 
+# 游走硬上限：超过即拒绝，避免恶意/异常超深展开拖垮查询。
+MAX_WALK_HOPS = 5
+
+
 def fact_valid_at(edge: EdgeRecord, at: datetime) -> bool:
-    """双时间判断：事实在时刻 at 为真（valid_at <= at < invalid_at；None 表示开放端）。"""
+    """双时间判断：事实在时刻 at 为真（valid_at <= at < invalid_at/expired_at；None 表示开放端）。"""
     if edge.valid_at is not None and at < edge.valid_at:
         return False
     if edge.invalid_at is not None and at >= edge.invalid_at:
+        return False
+    if edge.expired_at is not None and at >= edge.expired_at:
         return False
     return True
 
@@ -172,6 +178,8 @@ class LegalKGQuery:
         """从起始实体做多跳游走（<= max_hops），收集沿途事实边，去重保序。"""
         if max_hops < 1:
             raise ValueError('max_hops must be >= 1')
+        if max_hops > MAX_WALK_HOPS:
+            raise ValueError(f'max_hops must be <= {MAX_WALK_HOPS}')
         start_nodes = await self.backend.get_nodes_by_name(start_name, self.group_ids)
         if not start_nodes:
             return []

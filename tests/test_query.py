@@ -292,3 +292,27 @@ async def test_backend_reads_the_requested_group_graph_not_pilot():
     names = await backend.get_episode_names(['ep-tenant_b'], ['tenant_b'])
     assert names == {'ep-tenant_b': 'tenant_b:ep'}
 
+
+def test_fact_valid_at_respects_expired_at():
+    """expired_at 与 invalid_at 同语义：at >= expired_at 即无效。"""
+    e = EdgeRecord(uuid='x', fact='f', name='r', source_node_uuid='s',
+                   target_node_uuid='t', valid_at=T0, invalid_at=None, expired_at=T2)
+    assert fact_valid_at(e, T1) is True
+    assert fact_valid_at(e, T2) is False
+
+
+async def test_walk_rejects_hops_above_hard_cap():
+    q = LegalKGQuery(_graph(), provenance_index=_provenance_index())
+    with pytest.raises(ValueError):
+        await q.walk('刑法', max_hops=6)
+
+
+async def test_walk_drops_expired_edges():
+    nodes = [NodeRecord(uuid='a', name='起点', group_id='pilot'),
+             NodeRecord(uuid='b', name='终点', group_id='pilot')]
+    edges = [EdgeRecord(uuid='e', fact='已过期事实', name='r',
+                        source_node_uuid='a', target_node_uuid='b',
+                        valid_at=T0, expired_at=T2)]
+    q = LegalKGQuery(FakeBackend(nodes, edges))
+    assert await q.walk('起点', max_hops=1, as_of=T3) == []
+    assert len(await q.walk('起点', max_hops=1, as_of=T1)) == 1
