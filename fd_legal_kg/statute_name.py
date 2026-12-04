@@ -171,5 +171,7 @@ def group_by_statute(names: list[str]) -> dict[str, MergeGroup]:
             key = f'{parsed.statute}#interpretation'
         else:
             key = parsed.canonical_statute()
+            if parsed.version:
+                key = f'{key}#{parsed.version}'
         groups.setdefault(key, MergeGroup(statute=key)).members.append(parsed)
     return groups

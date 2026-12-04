@@ -124,10 +124,26 @@ def test_group_by_statute_merges_article_nodes_into_their_statute():
     # 刑法的三个条级节点并入刑法主体
     assert len(groups['中华人民共和国刑法'].members) == 4
     assert groups['中华人民共和国刑法'].article_count == 3
-    # 专利法两版本主体同名，故并入同一组（版本信息保留在 member.version 上）
-    assert len(groups['中华人民共和国专利法'].members) == 2
-    assert {m.version for m in groups['中华人民共和国专利法'].members} == {'2020', '2000'}
+    # 专利法两版本是两套法，必须分成两组，不得归并
+    assert len(groups['中华人民共和国专利法#2020'].members) == 1
+    assert len(groups['中华人民共和国专利法#2000'].members) == 1
+    assert '中华人民共和国专利法' not in groups
     # 解释类不并入刑法组，自成一组
     assert not any(m.kind == 'interpretation'
                    for m in groups['中华人民共和国刑法'].members)
     assert any(k.endswith('#interpretation') for k in groups)
+
+
+def test_group_by_statute_keeps_same_version_writings_together():
+    names = [
+        '中华人民共和国专利法（2020年修正）第22条第3款',
+        '《中华人民共和国专利法》（2020年修正）',
+    ]
+    groups = group_by_statute(names)
+    assert list(groups) == ['中华人民共和国专利法#2020']
+    assert len(groups['中华人民共和国专利法#2020'].members) == 2
+
+
+def test_group_by_statute_puts_unversioned_names_in_unversioned_group():
+    groups = group_by_statute(['中华人民共和国刑法', '《中华人民共和国刑法》第313条'])
+    assert list(groups) == ['中华人民共和国刑法']
