@@ -28,12 +28,15 @@ class FakeBackend:
     async def get_nodes_by_name(self, name, group_ids):
         return [n for n in self.nodes if n.name == name and n.group_id in group_ids]
 
-    async def get_nodes_by_uuids(self, uuids):
-        return [n for n in self.nodes if n.uuid in uuids]
+    async def get_nodes_by_uuids(self, uuids, group_ids):
+        return [n for n in self.nodes if n.uuid in uuids and n.group_id in group_ids]
 
-    async def get_edges_touching_nodes(self, uuids):
+    async def get_edges_touching_nodes(self, uuids, group_ids):
+        group_of = {n.uuid: n.group_id for n in self.nodes}
         return [e for e in self.edges
-                if e.source_node_uuid in uuids or e.target_node_uuid in uuids]
+                if (e.source_node_uuid in uuids or e.target_node_uuid in uuids)
+                and group_of.get(e.source_node_uuid) in group_ids
+                and group_of.get(e.target_node_uuid) in group_ids]
 
     async def search_edges(self, query, group_ids, limit):
         return [e for e in self.edges if query.lower() in e.fact.lower()][:limit]
@@ -170,7 +173,7 @@ async def test_graphiti_backend_walk_maps_temporal_fields():
         driver = _Driver()
 
     backend = GraphitiQueryBackend(_G())
-    edges = await backend.get_edges_touching_nodes(['a'])
+    edges = await backend.get_edges_touching_nodes(['a'], ['pilot'])
     assert isinstance(edges[0], EdgeRecord)
     assert edges[0].valid_at is not None and edges[0].valid_at.year == 2012
     assert edges[0].invalid_at is not None and edges[0].invalid_at.year == 2021
@@ -220,18 +223,18 @@ async def test_provenance_resolved_lazily_through_episode_uuid():
         async def get_nodes_by_name(self, name, group_ids):
             return [NodeRecord(uuid='n1', name=name)]
 
-        async def get_nodes_by_uuids(self, uuids):
+        async def get_nodes_by_uuids(self, uuids, group_ids):
             return [NodeRecord(uuid=u, name=f'name-{u}') for u in uuids]
 
-        async def get_edges_touching_nodes(self, uuids):
+        async def get_edges_touching_nodes(self, uuids, group_ids):
             return [EdgeRecord(uuid='e1', fact='某事实', name='RELATES_TO',
                                source_node_uuid='n1', target_node_uuid='n2',
                                episodes=['ep-uuid-1'])]
 
         async def search_edges(self, query, group_ids, limit):
-            return await self.get_edges_touching_nodes([])
+            return await self.get_edges_touching_nodes([], group_ids)
 
-        async def get_episode_names(self, uuids):
+        async def get_episode_names(self, uuids, group_ids):
             return {'ep-uuid-1': 'gc:4214'} if 'ep-uuid-1' in uuids else {}
 
     q = LegalKGQuery(Backend(), corpus_index=corpus)
@@ -239,3 +242,53 @@ async def test_provenance_resolved_lazily_through_episode_uuid():
     assert views[0].episode_ids == ['ep-uuid-1']
     assert views[0].provenance == [corpus['gc:4214']]
     assert views[0].to_dict()['provenance'][0]['stable_id'] == '4214'
+
+
+async def test_walk_never_mixes_other_tenants():
+    """group_id=tenant_b 的查询，节点名/边必须同属 tenant_b，不得落到 pilot。"""
+    nodes = [
+        NodeRecord(uuid='tb-start', name='起点', group_id='tenant_b'),
+        NodeRecord(uuid='tb-x', name='乙方实体', group_id='tenant_b'),
+        NodeRecord(uuid='p-start', name='起点', group_id='pilot'),
+        NodeRecord(uuid='p-x', name='甲方实体', group_id='pilot'),
+    ]
+    edges = [
+        EdgeRecord(uuid='tb-e', fact='tenant_b事实', name='关联',
+                   source_node_uuid='tb-start', target_node_uuid='tb-x'),
+        EdgeRecord(uuid='p-e', fact='pilot事实', name='关联',
+                   source_node_uuid='p-start', target_node_uuid='p-x'),
+    ]
+    q = LegalKGQuery(FakeBackend(nodes, edges), group_id='tenant_b')
+    facts = await q.walk('起点', max_hops=1)
+    assert [f.fact for f in facts] == ['tenant_b事实']
+    assert facts[0].subject == '起点' and facts[0].object == '乙方实体'
+
+
+async def test_backend_reads_the_requested_group_graph_not_pilot():
+    """GraphitiQueryBackend 的边/节点/episode 读必须切到 group_ids 对应的图。"""
+    from fd_legal_kg.query import GraphitiQueryBackend
+
+    class _Driver:
+        def __init__(self, database):
+            self._database = database
+
+        def clone(self, database):
+            return _Driver(database)
+
+        async def execute_query(self, cypher, **kw):
+            db = self._database
+            if 'MATCH (e:Episodic)' in cypher:
+                return ([{'uuid': f'ep-{db}', 'name': f'{db}:ep'}], None, None)
+            return ([dict(
+                uuid=f'edge-{db}', fact=f'{db}事实', name='R',
+                source_node_uuid=f'{db}-a', target_node_uuid=f'{db}-b',
+                episodes=[f'ep-{db}'], valid_at=None, invalid_at=None,
+                expired_at=None, reference_time=None,
+            )], None, None)
+
+    backend = GraphitiQueryBackend(SimpleNamespace(driver=_Driver('default_db')))
+    edges = await backend.get_edges_touching_nodes(['x'], ['tenant_b'])
+    assert [e.fact for e in edges] == ['tenant_b事实']
+    names = await backend.get_episode_names(['ep-tenant_b'], ['tenant_b'])
+    assert names == {'ep-tenant_b': 'tenant_b:ep'}
+
