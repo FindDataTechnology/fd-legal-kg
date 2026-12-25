@@ -26,7 +26,7 @@
                  │                        cost ledger (JSONL, per-episode │
                  │                        × operation token 台账)◀────────│
                  │                                                        │
-                 │  query: 实体/关键词检索 · 多跳游走 · as-of 时间过滤        │
+                 │  query: 实体/关键词检索 · 多跳游走 · as-of 时间过滤 · 只读关系查询（related / citing / overruled_by）        │
                  └────────────────────────────────────────────────────────┘
 ```
 
@@ -59,6 +59,9 @@ asyncio.run(pipeline.ingest_episodes(graphiti, episodes, ledger))
 
 kg = LegalKGQuery(GraphitiQueryBackend(graphiti))
 facts = asyncio.run(kg.search_facts("故意伤害罪", as_of=None))   # 每条带 provenance + 效力窗口
+relations = asyncio.run(kg.related("故意伤害罪"))            # 直接相连事实（出边+入边，可按 as_of 过滤）
+cited_by = asyncio.run(kg.citing("刑法"))                    # 谁引用了它（target=该实体 且 关系/事实含 适用/依据/引用 语义）
+overruled = asyncio.run(kg.overruled_by("刑法"))             # 被推翻/废止/取代（关系含推翻语义，或边已带 invalid_at/expired_at）
 ```
 
 首次连真实 law_db 前必须核对表结构（供应商 SQL 常量块中的列名是按猜测写的）：
